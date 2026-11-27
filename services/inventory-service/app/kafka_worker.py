@@ -9,42 +9,56 @@ from .models import Product, ProcessedEvent
 
 logger = logging.getLogger("inventory-worker")
 
+MAX_RESERVATION_ATTEMPTS = 3
 
-async def process_order_event(event: dict, session_factory, producer: AIOKafkaProducer):
-    if event.get("event_type") != "ORDER_CREATED":
-        return
 
-    event_id = event["event_id"]
-    order_id = event["order_id"]
-    items = event["items"]
+class ReservationFailed(Exception):
+    """Fallo de negocio (SKU inexistente o stock insuficiente). Provoca rollback de la reserva."""
 
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class ConcurrencyConflict(Exception):
+    """Otro proceso modificó el producto entre la lectura y el update (optimistic locking)."""
+
+    def __init__(self, sku: str):
+        super().__init__(f"Conflicto de concurrencia al reservar {sku}")
+        self.sku = sku
+
+
+class AlreadyProcessed(Exception):
+    pass
+
+
+async def _try_reserve(session_factory, event_id: str, order_id: str, items: list) -> list:
+    """Intenta reservar todos los ítems en una sola transacción atómica.
+
+    Si cualquier ítem falla, la excepción hace rollback de toda la reserva.
+    Retorna el detalle de lo reservado (con unit_price) si tuvo éxito.
+    """
     async with session_factory() as session:
         async with session.begin():
-            existing = await session.get(ProcessedEvent, event_id)
-            if existing:
-                logger.info(f"Evento {event_id} ya procesado anteriormente. Omitiendo.")
-                return
+            if await session.get(ProcessedEvent, event_id):
+                raise AlreadyProcessed()
 
-            reservation_ok = True
-            failure_reason = None
             reserved_details = []
-
             for item in items:
                 sku = item["sku"]
-                qty = item["quantity"]
+                qty = int(item["quantity"])
 
                 result = await session.execute(select(Product).where(Product.sku == sku))
                 product = result.scalar_one_or_none()
 
                 if not product:
-                    reservation_ok = False
-                    failure_reason = f"SKU {sku} no existe en catálogo"
-                    break
+                    raise ReservationFailed(f"SKU {sku} no existe en catálogo")
 
                 if product.available_stock < qty:
-                    reservation_ok = False
-                    failure_reason = f"Stock insuficiente para {sku} (disponible: {product.available_stock}, solicitado: {qty})"
-                    break
+                    raise ReservationFailed(
+                        f"Stock insuficiente para {sku} "
+                        f"(disponible: {product.available_stock}, solicitado: {qty})"
+                    )
 
                 stmt = (
                     update(Product)
@@ -54,12 +68,11 @@ async def process_order_event(event: dict, session_factory, producer: AIOKafkaPr
                         reserved_stock=product.reserved_stock + qty,
                         version=product.version + 1,
                     )
+                    .execution_options(synchronize_session=False)
                 )
                 update_res = await session.execute(stmt)
                 if update_res.rowcount == 0:
-                    reservation_ok = False
-                    failure_reason = f"Conflicto de concurrencia al reservar {sku}"
-                    break
+                    raise ConcurrencyConflict(sku)
 
                 reserved_details.append({
                     "sku": sku,
@@ -67,26 +80,69 @@ async def process_order_event(event: dict, session_factory, producer: AIOKafkaPr
                     "unit_price": float(product.unit_price),
                 })
 
-            if not reservation_ok:
-                await session.rollback()
-                async with session.begin():
-                    session.add(ProcessedEvent(event_id=event_id, order_id=order_id, status="REJECTED"))
-                out_event = {
-                    "event_id": str(uuid.uuid4()),
-                    "event_type": "STOCK_REJECTED",
-                    "order_id": order_id,
-                    "reason": failure_reason,
-                }
-            else:
-                session.add(ProcessedEvent(event_id=event_id, order_id=order_id, status="RESERVED"))
-                out_event = {
-                    "event_id": str(uuid.uuid4()),
-                    "event_type": "STOCK_RESERVED",
-                    "order_id": order_id,
-                    "customer_id": event.get("customer_id"),
-                    "items": reserved_details,
-                }
+            session.add(ProcessedEvent(event_id=event_id, order_id=order_id, status="RESERVED"))
+            return reserved_details
 
+
+async def _mark_rejected(session_factory, event_id: str, order_id: str) -> bool:
+    """Registra el evento como procesado (rechazado) en una transacción independiente.
+
+    Retorna False si otro consumidor ya lo había registrado.
+    """
+    async with session_factory() as session:
+        async with session.begin():
+            if await session.get(ProcessedEvent, event_id):
+                return False
+            session.add(ProcessedEvent(event_id=event_id, order_id=order_id, status="REJECTED"))
+            return True
+
+
+async def process_order_event(event: dict, session_factory, producer: AIOKafkaProducer):
+    if event.get("event_type") != "ORDER_CREATED":
+        return
+
+    event_id = event["event_id"]
+    order_id = event["order_id"]
+    items = event["items"]
+
+    failure_reason = None
+    reserved_details = None
+
+    for attempt in range(1, MAX_RESERVATION_ATTEMPTS + 1):
+        try:
+            reserved_details = await _try_reserve(session_factory, event_id, order_id, items)
+            break
+        except AlreadyProcessed:
+            logger.info(f"Evento {event_id} ya procesado anteriormente. Omitiendo.")
+            return
+        except ReservationFailed as e:
+            failure_reason = e.reason
+            break
+        except ConcurrencyConflict as e:
+            logger.warning(f"{e} (intento {attempt}/{MAX_RESERVATION_ATTEMPTS})")
+            failure_reason = str(e)
+            await asyncio.sleep(0.05 * attempt)
+
+    if reserved_details is not None:
+        out_event = {
+            "event_id": str(uuid.uuid4()),
+            "event_type": "STOCK_RESERVED",
+            "order_id": order_id,
+            "customer_id": event.get("customer_id"),
+            "items": reserved_details,
+        }
+    else:
+        if not await _mark_rejected(session_factory, event_id, order_id):
+            logger.info(f"Evento {event_id} ya procesado anteriormente. Omitiendo.")
+            return
+        out_event = {
+            "event_id": str(uuid.uuid4()),
+            "event_type": "STOCK_REJECTED",
+            "order_id": order_id,
+            "reason": failure_reason,
+        }
+
+    # NOTA: commit + send no es atómico (dual-write). Pendiente migrar a Transactional Outbox.
     await producer.send_and_wait(
         settings.INVENTORY_TOPIC,
         key=order_id.encode("utf-8"),
@@ -116,8 +172,18 @@ async def consume_orders(session_factory):
 
     try:
         async for msg in consumer:
-            payload = json.loads(msg.value.decode("utf-8"))
-            await process_order_event(payload, session_factory, producer)
+            try:
+                payload = json.loads(msg.value.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("payload no es un objeto JSON")
+                await process_order_event(payload, session_factory, producer)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    f"Error procesando mensaje (topic={msg.topic}, partition={msg.partition}, "
+                    f"offset={msg.offset}). Se omite y se continúa."
+                )
     finally:
         await consumer.stop()
         await producer.stop()

@@ -84,6 +84,22 @@ services:
     networks:
       - erp-net
 
+  order-service:
+    build: ./services/order-service
+    container_name: erp-order-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://erp_admin:erp_secret_password@postgres:5432/orders_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    networks:
+      - erp-net
+
 volumes:
   postgres_data:
 
