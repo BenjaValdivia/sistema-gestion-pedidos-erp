@@ -2,52 +2,62 @@ import { forwardRef } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 import { AlertCircle, Loader2 } from 'lucide-react'
 
-export const ICON = { size: 18, strokeWidth: 1.75 } as const
+export const ICON = { size: 16, strokeWidth: 1.75 } as const
 
-const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
+export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
-export function Card({ title, subtitle, actions, children, className }: {
+/* ---------- Superficies ---------- */
+
+export function Card({ title, subtitle, actions, toolbar, children, flush, className }: {
   title?: ReactNode
   subtitle?: ReactNode
   actions?: ReactNode
+  toolbar?: ReactNode
   children: ReactNode
+  /** Sin padding interno (tablas a sangre) */
+  flush?: boolean
   className?: string
 }) {
   return (
-    <section className={cx('rounded-2xl bg-surface shadow-card', className)}>
+    <section className={cx('rounded-lg border border-line bg-surface', className)}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 px-6 pt-5">
-          <div>
-            {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-sm text-muted">{subtitle}</p>}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            {title && <h2 className="text-sm font-semibold text-ink">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-[13px] text-muted">{subtitle}</p>}
           </div>
-          {actions}
+          {actions && <div className="flex items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className="p-6">{children}</div>
+      {toolbar && <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">{toolbar}</div>}
+      <div className={flush ? '' : 'p-4'}>{children}</div>
     </section>
   )
 }
 
-type Variant = 'primary' | 'secondary' | 'gradient' | 'ghost'
+/* ---------- Controles ---------- */
 
-export function Button({ variant = 'primary', loading, icon, children, className, disabled, ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean; icon?: ReactNode }) {
-  const styles: Record<Variant, string> = {
-    primary: 'bg-sapphire text-white hover:bg-[#0842A0]',
-    secondary: 'bg-ice text-sapphire hover:bg-celeste',
-    gradient: 'bg-gemini text-white hover:brightness-110',
-    ghost: 'text-muted hover:bg-ice hover:text-ink',
+type Variant = 'primary' | 'secondary' | 'ghost'
+type Size = 'sm' | 'md'
+
+export function Button({ variant = 'primary', size = 'md', loading, icon, children, className, disabled, ...rest }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size; loading?: boolean; icon?: ReactNode }) {
+  const variants: Record<Variant, string> = {
+    primary: 'bg-accent text-white hover:bg-accent-hover',
+    secondary: 'border border-field bg-surface text-ink hover:bg-subtle',
+    ghost: 'text-muted hover:bg-subtle hover:text-ink',
   }
+  const sizes: Record<Size, string> = { sm: 'h-8 px-2.5 text-[13px]', md: 'h-9 px-3.5 text-sm' }
   return (
     <button
       {...rest}
       disabled={disabled || loading}
       className={cx(
-        'inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition',
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-skyglow focus-visible:ring-offset-2',
-        'disabled:cursor-not-allowed disabled:opacity-60',
-        styles[variant],
+        'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-1',
+        'disabled:cursor-not-allowed disabled:opacity-50',
+        variants[variant],
+        sizes[size],
         className,
       )}
     >
@@ -58,15 +68,15 @@ export function Button({ variant = 'primary', loading, icon, children, className
 }
 
 const fieldBase =
-  'w-full rounded-xl border border-hairline bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/60 ' +
-  'transition focus:border-skyglow focus:outline-none focus:ring-2 focus:ring-celeste'
+  'h-9 w-full rounded-md border border-field bg-surface px-3 text-sm text-ink placeholder:text-slate-400 ' +
+  'transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-subtle'
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-muted">{label}</span>
+      <span className="mb-1 block text-[13px] font-medium text-ink">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-xs text-muted/80">{hint}</span>}
+      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
     </label>
   )
 }
@@ -82,18 +92,128 @@ export const Select = ({ className, children, ...rest }: SelectHTMLAttributes<HT
   </select>
 )
 
+/** Control segmentado (filtros de tabla). */
+export function Segmented<T extends string>({ value, onChange, options }: {
+  value: T
+  onChange: (v: T) => void
+  options: { value: T; label: string; count?: number }[]
+}) {
+  return (
+    <div className="inline-flex flex-wrap rounded-md border border-line bg-subtle p-0.5" role="tablist">
+      {options.map((o) => {
+        const active = o.value === value
+        return (
+          <button
+            key={o.value}
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(o.value)}
+            className={cx(
+              'flex h-7 items-center gap-1.5 rounded px-2.5 text-[13px] font-medium transition-colors',
+              active ? 'bg-surface text-ink shadow-[0_0_0_1px_#E2E8F0]' : 'text-muted hover:text-ink',
+            )}
+          >
+            {o.label}
+            {o.count != null && <span className="tabular-nums text-xs text-muted">{o.count}</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ---------- Estados ---------- */
+
 export const Skeleton = ({ className }: { className?: string }) => (
-  <div className={cx('animate-pulse rounded-lg bg-ice', className)} />
+  <div className={cx('animate-pulse rounded bg-subtle', className)} />
 )
 
-export function SkeletonRows({ rows = 4, cols = 5 }: { rows?: number; cols?: number }) {
+export function ErrorBanner({ message }: { message: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md border border-bad-bg bg-bad-bg/60 px-3 py-2 text-[13px] text-bad-fg" role="alert">
+      <AlertCircle {...ICON} className="shrink-0" />
+      <span>{message}</span>
+    </div>
+  )
+}
+
+export function EmptyState({ icon, title, hint, action }: { icon: ReactNode; title: string; hint?: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-1.5 px-4 py-12 text-center">
+      <div className="mb-1 text-slate-400">{icon}</div>
+      <p className="text-sm font-medium text-ink">{title}</p>
+      {hint && <p className="max-w-sm text-[13px] text-muted">{hint}</p>}
+      {action && <div className="mt-3">{action}</div>}
+    </div>
+  )
+}
+
+/* ---------- Tabla densa ---------- */
+
+export interface Column {
+  label: string
+  align?: 'left' | 'right'
+  /** Clase de ancho (tabla con layout fijo), ej. 'w-[120px]' */
+  width?: string
+}
+
+export function Table({ columns, children, minWidth = 'min-w-[880px]' }: {
+  columns: Column[]
+  children: ReactNode
+  minWidth?: string
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className={cx('w-full table-fixed border-collapse text-[13px]', minWidth)}>
+        <thead>
+          <tr className="border-b border-line bg-subtle">
+            {columns.map((c, i) => (
+              <th
+                key={i}
+                scope="col"
+                className={cx(
+                  'h-9 px-3 text-xs font-medium text-muted first:pl-4 last:pr-4',
+                  c.align === 'right' ? 'text-right' : 'text-left',
+                  c.width,
+                )}
+              >
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line [&>tr:hover]:bg-canvas">{children}</tbody>
+      </table>
+    </div>
+  )
+}
+
+export const Td = ({ children, align, className, title }: {
+  children: ReactNode
+  align?: 'left' | 'right'
+  className?: string
+  title?: string
+}) => (
+  <td
+    title={title}
+    className={cx(
+      'h-11 px-3 align-middle text-ink first:pl-4 last:pr-4',
+      align === 'right' && 'text-right tabular-nums',
+      className,
+    )}
+  >
+    {children}
+  </td>
+)
+
+export function SkeletonRows({ rows = 6, cols }: { rows?: number; cols: number }) {
   return (
     <>
       {Array.from({ length: rows }).map((_, r) => (
         <tr key={r}>
           {Array.from({ length: cols }).map((_, c) => (
-            <td key={c} className="px-4 py-3.5">
-              <Skeleton className="h-4 w-full max-w-[140px]" />
+            <td key={c} className="h-11 px-3 first:pl-4 last:pr-4">
+              <Skeleton className="h-3.5 w-3/4" />
             </td>
           ))}
         </tr>
@@ -102,53 +222,13 @@ export function SkeletonRows({ rows = 4, cols = 5 }: { rows?: number; cols?: num
   )
 }
 
-export function ErrorBanner({ message }: { message: string }) {
-  return (
-    <div className="flex items-center gap-2 rounded-xl bg-bad-bg px-4 py-3 text-sm text-bad-fg" role="alert">
-      <AlertCircle {...ICON} className="shrink-0" />
-      <span>{message}</span>
-    </div>
-  )
-}
-
-export function EmptyState({ icon, title, hint }: { icon: ReactNode; title: string; hint?: string }) {
-  return (
-    <div className="flex flex-col items-center gap-2 py-10 text-center">
-      <div className="rounded-full bg-ice p-3 text-sapphire">{icon}</div>
-      <p className="text-sm font-medium text-ink">{title}</p>
-      {hint && <p className="max-w-sm text-sm text-muted">{hint}</p>}
-    </div>
-  )
-}
-
-/** Tabla sin bordes verticales, filas con separador sutil y hover en cloud. */
-export function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
-  return (
-    <div className="-mx-6 overflow-x-auto">
-      <table className="w-full min-w-[640px] text-left text-sm">
-        <thead>
-          <tr className="bg-ice text-xs font-medium text-muted">
-            {head.map((h, i) => (
-              <th key={i} className="whitespace-nowrap px-4 py-3 first:pl-6 last:pr-6 font-medium">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-hairline [&>tr]:transition [&>tr:hover]:bg-cloud [&_td:first-child]:pl-6 [&_td:last-child]:pr-6">
-          {children}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-export const Td = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <td className={cx('px-4 py-3.5 align-middle text-ink', className)}>{children}</td>
-)
-
-export const Mono = ({ children, title }: { children: ReactNode; title?: string }) => (
-  <span className="whitespace-nowrap font-mono text-[13px] tabular-nums" title={title}>
+export const Mono = ({ children, title, className }: { children: ReactNode; title?: string; className?: string }) => (
+  <span className={cx('whitespace-nowrap font-mono text-[12px] tabular-nums', className)} title={title}>
     {children}
   </span>
+)
+
+/** Valor numérico de tabla: alineado por cifras. */
+export const Num = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <span className={cx('whitespace-nowrap tabular-nums', className)}>{children}</span>
 )

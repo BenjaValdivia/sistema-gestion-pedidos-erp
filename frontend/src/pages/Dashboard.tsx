@@ -1,13 +1,12 @@
 import { useState } from 'react'
-import {
-  ArrowRight, CheckCircle2, Database, Layers, Package, Radio, Receipt, Sparkles, Star, TrendingUp,
-} from 'lucide-react'
+import { ChevronRight, Database, Layers, Play, Radio, Table2 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { api } from '../api/client'
 import type { EtlRun, LakeStats, SinkHealth } from '../api/types'
 import { KpiCard } from '../components/KpiCard'
 import { Meter } from '../components/Meter'
 import { useToast } from '../components/Toast'
-import { Button, Card, EmptyState, ErrorBanner, ICON, Skeleton } from '../components/ui'
+import { Button, Card, ErrorBanner, Skeleton } from '../components/ui'
 import { compactMoney, dateTime, money, num, timeAgo } from '../lib/format'
 import { usePolling } from '../lib/usePolling'
 
@@ -24,7 +23,7 @@ export default function Dashboard() {
   const s = summary.data?.available ? summary.data : null
   const paid = invoices.data?.filter((i) => i.status === 'PAID').length ?? 0
   const failed = (invoices.data?.length ?? 0) - paid
-  const lowStock = products.data?.filter((p) => p.available_stock === 0).length ?? 0
+  const outOfStock = products.data?.filter((p) => p.available_stock === 0).length ?? 0
 
   async function runPipeline() {
     setRunning(true)
@@ -32,8 +31,8 @@ export default function Dashboard() {
       const r = await api.runEtl()
       toast({
         kind: 'success',
-        title: 'Pipeline Medallion ejecutado',
-        message: `${num(r.bronze.valid_events)} eventos válidos → ${num(r.gold.fact_orders)} líneas en fact_orders (${r.duration_ms} ms)`,
+        title: 'Pipeline ejecutado',
+        message: `${num(r.bronze.valid_events)} eventos procesados · ${num(r.gold.fact_orders)} líneas en fact_orders (${r.duration_ms} ms)`,
       })
       await Promise.all([summary.refresh(), etl.refresh(), lake.refresh()])
     } catch (e) {
@@ -44,41 +43,36 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label="Ventas totales"
-          icon={<TrendingUp {...ICON} />}
           loading={summary.loading}
           value={s ? compactMoney(s.total_sales) : '—'}
           title={s ? money(s.total_sales) : undefined}
-          detail={s ? `Gold · ${timeAgo(s.as_of)}` : 'Ejecuta el pipeline para calcular'}
+          detail={s ? `Al corte de ${timeAgo(s.as_of)}` : 'Sin datos analíticos aún'}
         />
         <KpiCard
           label="Órdenes completadas"
-          icon={<CheckCircle2 {...ICON} />}
           loading={summary.loading}
           value={s ? num(s.confirmed_orders) : '—'}
-          detail={s ? `de ${num(s.total_orders)} · ${num(s.cancelled_orders)} canceladas` : 'Sin datos en Gold'}
+          detail={s ? `de ${num(s.total_orders)} · ${num(s.cancelled_orders)} canceladas` : 'Sin datos analíticos aún'}
         />
         <KpiCard
           label="Productos en catálogo"
-          icon={<Package {...ICON} />}
           loading={products.loading}
           value={products.data ? num(products.data.length) : '—'}
-          detail={products.data ? (lowStock ? `${lowStock} sin stock disponible` : 'Todos con stock') : products.error ?? undefined}
+          detail={products.data ? (outOfStock ? `${num(outOfStock)} sin stock disponible` : 'Todos con stock disponible') : products.error ?? undefined}
         />
         <KpiCard
           label="Facturas emitidas"
-          icon={<Receipt {...ICON} />}
           loading={invoices.loading}
           value={invoices.data ? num(invoices.data.length) : '—'}
           detail={invoices.data ? `${num(paid)} pagadas · ${num(failed)} rechazadas` : invoices.error ?? undefined}
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3 xl:items-start">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3 xl:items-start">
         <MedallionMonitor
           className="xl:col-span-2"
           lake={lake.data}
@@ -89,23 +83,21 @@ export default function Dashboard() {
           onRun={runPipeline}
         />
 
-        <Card title="Productos más vendidos" subtitle="Ingresos de órdenes confirmadas (Gold)">
+        <Card title="Productos más vendidos" subtitle="Ingresos por órdenes confirmadas">
           {summary.loading ? (
-            <div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+            <div className="space-y-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8" />)}</div>
           ) : !s || s.top_products.length === 0 ? (
-            <EmptyState icon={<Star {...ICON} />} title="Aún no hay ventas en Gold" hint="Confirma algunas órdenes y ejecuta el pipeline." />
+            <p className="py-6 text-center text-[13px] text-muted">Aún no hay ventas confirmadas en el análisis.</p>
           ) : (
-            <ul className="space-y-4">
+            <ul className="space-y-3.5">
               {s.top_products.map((p) => (
                 <li key={p.sku}>
-                  <div className="mb-1.5 flex items-baseline justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink">{p.product_name ?? p.sku}</p>
-                      <p className="font-mono text-xs text-muted">{p.sku} · {num(p.units)} u.</p>
-                    </div>
-                    <span className="shrink-0 font-mono text-sm tabular-nums text-ink">{compactMoney(p.revenue)}</span>
+                  <div className="mb-1 flex items-baseline justify-between gap-3 text-[13px]">
+                    <span className="min-w-0 truncate font-medium text-ink" title={p.sku}>{p.product_name ?? p.sku}</span>
+                    <span className="shrink-0 tabular-nums text-ink" title={money(p.revenue)}>{compactMoney(p.revenue)}</span>
                   </div>
                   <Meter value={p.revenue} max={s.top_products[0].revenue} label={`${p.sku}: ${money(p.revenue)}`} />
+                  <p className="mt-1 text-xs tabular-nums text-muted">{num(p.units)} {p.units === 1 ? 'unidad' : 'unidades'} · {num(p.orders)} {p.orders === 1 ? 'orden' : 'órdenes'}</p>
                 </li>
               ))}
             </ul>
@@ -116,6 +108,8 @@ export default function Dashboard() {
   )
 }
 
+interface Stage { name: string; icon: LucideIcon; value: string; unit: string; note: string }
+
 function MedallionMonitor({ lake, lastRun, sink, error, running, onRun, className }: {
   lake: LakeStats | null
   lastRun: EtlRun | null
@@ -125,37 +119,31 @@ function MedallionMonitor({ lake, lastRun, sink, error, running, onRun, classNam
   onRun: () => void
   className?: string
 }) {
-  const stages = [
+  const stages: Stage[] = [
     {
       name: 'Kafka',
       icon: Radio,
       value: sink ? num(sink.sink.ingested) : '—',
       unit: 'eventos desde el arranque del sink',
-      note: !sink
-        ? ''
-        : !sink.sink.connected
-          ? 'Sink desconectado de Kafka'
-          : sink.sink.last_ingested_at
-            ? `Último: ${timeAgo(sink.sink.last_ingested_at)}`
-            : 'Conectado · sin eventos nuevos',
+      note: !sink ? '' : !sink.sink.connected ? 'Sink desconectado' : sink.sink.last_ingested_at ? `Último ${timeAgo(sink.sink.last_ingested_at)}` : 'Conectado, sin eventos nuevos',
     },
     {
       name: 'Bronze',
       icon: Database,
       value: lake?.bronze.objects != null ? num(lake.bronze.objects) : '—',
-      unit: 'JSON crudos',
+      unit: 'eventos crudos (JSON)',
       note: lake?.bronze.groups ? `${Object.keys(lake.bronze.groups).length} tópicos` : '',
     },
     {
       name: 'Silver',
       icon: Layers,
       value: lastRun ? num(lastRun.bronze.valid_events - lastRun.bronze.duplicates_removed) : '—',
-      unit: 'eventos limpios',
-      note: lastRun ? `${lastRun.bronze.rejected_events} rechazados · ${lastRun.bronze.duplicates_removed} duplicados` : '',
+      unit: 'eventos validados',
+      note: lastRun ? `${num(lastRun.bronze.rejected_events)} rechazados · ${num(lastRun.bronze.duplicates_removed)} duplicados` : '',
     },
     {
       name: 'Gold',
-      icon: Sparkles,
+      icon: Table2,
       value: lastRun ? num(lastRun.gold.fact_orders) : '—',
       unit: 'filas en fact_orders',
       note: lastRun ? `${Object.keys(lastRun.gold).length} tablas Parquet` : '',
@@ -165,39 +153,45 @@ function MedallionMonitor({ lake, lastRun, sink, error, running, onRun, classNam
   return (
     <Card
       className={className}
-      title="Monitor del Data Lake Medallion"
-      subtitle={lastRun ? `Última corrida: ${dateTime(lastRun.finished_at)} · ${lastRun.duration_ms} ms` : 'El pipeline aún no se ha ejecutado'}
+      title="Monitor del Data Lake (Medallion)"
+      subtitle={lastRun ? `Última ejecución ${dateTime(lastRun.finished_at)} · ${lastRun.duration_ms} ms` : 'El pipeline aún no se ha ejecutado'}
       actions={
-        <Button variant="gradient" loading={running} icon={<Sparkles {...ICON} />} onClick={onRun}>
-          {running ? 'Ejecutando…' : 'Ejecutar pipeline Medallion'}
+        <Button size="sm" loading={running} icon={<Play size={14} strokeWidth={2} />} onClick={onRun}>
+          {running ? 'Ejecutando…' : 'Ejecutar pipeline'}
         </Button>
       }
+      flush
     >
-      {error && <div className="mb-4"><ErrorBanner message={`Data Lake: ${error}`} /></div>}
-      <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {error && <div className="p-4 pb-0"><ErrorBanner message={`Data Lake: ${error}`} /></div>}
+      <ol className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
         {stages.map((st, i) => (
-          <li key={st.name} className="relative rounded-2xl bg-cloud p-4">
-            <div className="flex items-center gap-2 text-sapphire">
-              <st.icon {...ICON} />
-              <span className="text-sm font-semibold">{st.name}</span>
+          <li key={st.name} className="relative px-4 py-4">
+            <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted">
+              <st.icon size={14} strokeWidth={1.75} />
+              {st.name}
+              {i < stages.length - 1 && <ChevronRight size={14} strokeWidth={1.75} className="ml-auto text-slate-300 lg:hidden" aria-hidden />}
             </div>
-            <p className="mt-3 text-2xl font-semibold tabular-nums text-ink">{st.value}</p>
+            <p className="mt-2 text-xl font-semibold tabular-nums text-ink">{st.value}</p>
             <p className="text-xs text-muted">{st.unit}</p>
-            {st.note && <p className="mt-2 text-xs text-muted/90">{st.note}</p>}
-            {running && i > 0 && <div className="absolute inset-x-4 bottom-2 h-1 overflow-hidden rounded-full bg-celeste"><div className="h-full w-1/3 animate-[slide_1.1s_ease-in-out_infinite] rounded-full bg-skyglow" /></div>}
-            {i < stages.length - 1 && (
-              <ArrowRight size={16} strokeWidth={1.75} className="absolute -right-2.5 top-1/2 hidden -translate-y-1/2 text-skyglow lg:block" aria-hidden />
+            {st.note && <p className="mt-1.5 text-xs text-slate-500">{st.note}</p>}
+            {running && i > 0 && (
+              <div className="absolute inset-x-4 bottom-0 h-0.5 overflow-hidden bg-accent-soft">
+                <div className="h-full w-1/3 animate-[progress_1.1s_ease-in-out_infinite] bg-accent" />
+              </div>
             )}
           </li>
         ))}
       </ol>
       {lastRun && (
-        <div className="mt-5 flex flex-wrap gap-2 text-xs">
-          {Object.entries(lastRun.gold).map(([t, rows]) => (
-            <span key={t} className="rounded-full bg-ice px-3 py-1.5 text-muted">
-              <span className="font-mono text-ink">{t}</span> · {num(rows)} filas
-            </span>
-          ))}
+        <div className="border-t border-line px-4 py-2.5">
+          <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+            {Object.entries(lastRun.gold).map(([t, rows]) => (
+              <div key={t} className="flex gap-1.5">
+                <dt className="font-mono text-muted">{t}</dt>
+                <dd className="tabular-nums text-ink">{num(rows)}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       )}
     </Card>

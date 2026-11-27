@@ -110,7 +110,7 @@ sistema-gestion-pedidos-erp/
     ├── Dockerfile                          # build Node 20 -> Nginx (SPA fallback en nginx.conf)
     ├── nginx.conf
     ├── package.json
-    ├── tailwind.config.js                  # Tokens de paleta blanco y celeste (estilo Gemini Light)
+    ├── tailwind.config.js                  # Tokens de paleta corporativa (blanco, celeste, pizarra)
     ├── vite.config.ts
     └── src/
         ├── api/                            # client.ts (puertos 8001-8004) + types.ts
@@ -265,66 +265,66 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
 ## Especificación de Frontend: Interfaz Visual y Arquitectura UI
 
 ### 1. Concepto Visual y Principios de Diseño
-La interfaz sigue una línea **minimalista, luminosa y de alta legibilidad**, inspirada en el modo claro de Google Gemini y Material Design 3:
-* **Jerarquía por superficies, no por bordes:** En lugar de líneas divisorias oscuras o recargadas, la separación entre secciones se logra mediante contrastes sutiles entre blanco puro y tonos celeste muy pálidos (`#F8FAFD` y `#F0F4F9`).
-* **Geometría suave:** Tarjetas principales con bordes ampliamente redondeados (`rounded-2xl` / `16px–20px`), botones estilo píldora (`rounded-full`) para acciones primarias y campos de formulario limpios con foco celeste.
-* **Respiro visual (Whitespace):** Espaciado generoso entre métricas, tablas y paneles para evitar la fatiga visual típica de los sistemas ERP tradicionales.
-* **Micro-interacciones:** Transiciones suaves (`150ms–200ms`) en estados *hover*, carga mediante *skeletons* en tonos celeste tenue y notificaciones tipo *toast* discretas al confirmar pedidos o ejecutar pipelines ETL.
+La interfaz sigue una estética **ERP corporativa sobria y de alta densidad** (referencias: Stripe, Linear, SAP Fiori):
+* **Jerarquía por bordes nítidos, no por sombras:** superficies blancas con borde `1px solid #E2E8F0`, sin sombras difusas ni gradientes.
+* **Geometría precisa:** tarjetas `rounded-lg` (`8px`); inputs, botones y pestañas `rounded-md` (`6px`). `rounded-full` se reserva **exclusivamente** para los badges de estado.
+* **Densidad de información:** inputs y botones compactos (`h-9`, `text-sm`), filas de tabla de `44px`, tablas como protagonistas de cada vista.
+* **Formularios en Slide-over Drawers:** "Nueva orden" y "Registrar / reabastecer producto" se abren en un panel lateral derecho (cierre con `Esc` o clic fuera), sin desplazar las tablas.
+* **Datos numéricos:** `tabular-nums` y alineación a la derecha en todas las columnas de montos, precios y cantidades.
+* **Microcopy de negocio:** las vistas operativas usan lenguaje de negocio; los detalles técnicos (Kafka, Bronze/Silver/Gold, Parquet) aparecen solo en el Monitor del Data Lake.
 
 ---
 
-### 2. Paleta de Colores (Inspiración Gemini Light)
+### 2. Paleta de Colores (Blanco, Celeste Corporativo y Pizarra)
 
-| Rol Visual | Nombre | Código HEX | Uso en la Interfaz |
+| Rol Visual | Token Tailwind | Código HEX | Uso en la Interfaz |
 | :--- | :--- | :--- | :--- |
-| **Fondo Principal** | Blanco Nube | `#F8FAFD` | Lienzo base de toda la aplicación (área de trabajo). |
-| **Superficie Elevada** | Blanco Puro | `#FFFFFF` | Tarjetas de KPIs, tablas de datos, modales y formularios. |
-| **Superficie Secundaria** | Celeste Hielo | `#F0F4F9` | Barra lateral de navegación (*sidebar*), encabezados de tabla y barras de búsqueda. |
-| **Acento Primario** | Azul Zafiro | `#0B57D0` | Botones principales ("Nueva Orden", "Registrar Producto"), enlaces activos e indicadores de foco. |
-| **Acento Secundario / Hover** | Celeste Suave | `#D3E3FD` | Fondo de elemento activo en el menú lateral, *hover* en botones secundarios y selección de filas. |
-| **Acento Luminoso** | Celeste Cielo | `#7CACF8` | Bordes activos en inputs, barras de progreso del ETL y detalles gráficos. |
-| **Gradiente Destacado** | Brillo Gemini | `linear-gradient(135deg, #0B57D0 0%, #38BDF8 100%)` | Botón de acción especial (ej. "Ejecutar Pipeline Medallion") o cabecera de resumen ejecutivo. |
-| **Texto Principal** | Carbón Suave | `#1F1F1F` | Títulos, cifras de KPIs y datos principales en tablas. |
-| **Texto Secundario** | Gris Pizarra | `#444746` | Etiquetas de formularios, subtítulos, fechas y metadatos. |
-| **Bordes Sutiles** | Gris Celeste | `#E1E3E1` | Divisores finos (`1px`) dentro de tablas y contornos de inputs en reposo. |
+| **Fondo Principal** | `canvas` | `#F8FAFC` | Lienzo de la aplicación y sidebar. |
+| **Superficie** | `surface` | `#FFFFFF` | Cards, tablas, drawers y topbar. |
+| **Borde de superficie** | `line` | `#E2E8F0` | Contorno de cards, separadores de filas, borde del sidebar. |
+| **Superficie secundaria** | `subtle` | `#F1F5F9` | Encabezados de tabla, controles segmentados, hover. |
+| **Borde de input** | `field` | `#CBD5E1` | Inputs, selects y botones secundarios en reposo. |
+| **Acento primario** | `accent` | `#0369A1` (hover `#075985`) | Botones primarios, foco, barras de disponibilidad. |
+| **Acento suave** | `accent-soft` | `#E0F2FE` (texto `#0369A1`) | Ítem activo del sidebar, track de medidores. |
+| **Texto principal** | `ink` | `#0F172A` | Títulos, cifras y datos de tabla. |
+| **Texto secundario** | `muted` | `#475569` | Etiquetas, subtítulos, fechas y metadatos. |
 
-#### Colores Semánticos para Estados de la Saga (Badges)
-Diseñados en tonos pastel suaves con texto de alto contraste para mantener la armonía con el blanco y celeste:
-* **Confirmado / Pagado (`CONFIRMED`, `PAID`):** Fondo `#E6F4EA` | Texto `#137333`
-* **Pendiente / Procesando (`PENDING`, `STOCK_RESERVED`):** Fondo `#E8F0FE` | Texto `#1967D2`
-* **Rechazado / Cancelado (`CANCELLED`, `STOCK_REJECTED`):** Fondo `#FCE8E6` | Texto `#C5221F`
+#### Colores Semánticos para Estados (Badges `rounded-full` con ícono + texto)
+* **Confirmada / Pagada (`CONFIRMED`, `PAID`):** Fondo `#DCFCE7` | Texto `#166534`
+* **Stock reservado (`STOCK_RESERVED`):** Fondo `#E0F2FE` | Texto `#0369A1`
+* **Pendiente (`PENDING`):** Fondo `#F1F5F9` | Texto `#475569`
+* **Cancelada / Pago rechazado (`CANCELLED`, `FAILED`):** Fondo `#FEE2E2` | Texto `#B91C1C`
 
 ---
 
 ### 3. Tipografía y Componentes Clave
-* **Familia Tipográfica:** `Plus Jakarta Sans` o `Inter` para encabezados y texto general; `JetBrains Mono` para códigos SKU, UUIDs de órdenes y montos numéricos alineados.
+* **Familia Tipográfica:** `Inter` para la interfaz; `JetBrains Mono` para SKUs, IDs de órdenes/facturas y códigos de bodega.
 * **Layout General:**
-  * **Sidebar Izquierdo Fijo (`260px`):** Fondo `#F0F4F9`, logo del ERP en la parte superior y navegación con ítems estilo píldora (`#D3E3FD` cuando está activo).
-  * **Topbar Minimalista:** Título de la vista actual, indicador de estado de salud de los microservicios (píldoras verdes/rojas consultando `/health`) y selector rápido de acciones.
-* **Tarjetas y Tablas:**
-  * Contenedores blancos (`#FFFFFF`) con sombra ultradelgada (`0 1px 3px rgba(11, 87, 208, 0.06)`).
-  * Tablas sin bordes verticales, filas con separación horizontal sutil (`#E1E3E1`) y efecto *hover* en `#F8FAFD`.
+  * **Sidebar izquierdo fijo (`220px`):** fondo `#F8FAFC` con borde derecho `#E2E8F0`, navegación agrupada (Análisis / Operaciones), ítem activo en `#E0F2FE`. En pantallas pequeñas se abre como panel superpuesto desde el botón de menú.
+  * **Topbar compacto (`56px`):** título de la vista, indicador discreto de salud de los 4 microservicios (puntos + resumen; detalle por servicio al pasar el cursor) y botón `+ Nueva orden`.
+* **Tablas:** layout fijo con anchos por columna, encabezado `#F1F5F9`, separadores horizontales `#E2E8F0`, hover en `#F8FAFC`; la columna `Detalle` se trunca con el texto completo disponible al pasar el cursor.
 
 ---
 
 ### 4. Vistas y Módulos del Frontend (Mapeo con Backend)
 
 1. **Panel General (Dashboard & Analítica Gold):**
-   * **4 Tarjetas KPI superiores:** Ventas Totales (`fact_orders`), Órdenes Completadas, Productos en Catálogo y Facturas Emitidas.
-   * **Monitor del Data Lake Medallion:** Visualización limpia del flujo `Kafka -> Bronze -> Silver -> Gold` con botón en gradiente celeste para disparar `POST /etl/run` y ver la última actualización de los archivos Parquet.
-2. **Gestión de Órdenes (`order-service` - Puerto `8002`):**
-   * **Panel superior / Modal:** Formulario rápido para crear una orden seleccionando cliente y productos disponibles (`POST /orders`).
-   * **Tabla en tiempo real:** Listado de órdenes (`GET /orders`) mostrando ID, cliente, ítems, total y *badge* dinámico del estado de la Saga (`PENDING` -> `STOCK_RESERVED` -> `CONFIRMED` / `CANCELLED`) con botón de refresco o *polling* automático cada 3 segundos.
-3. **Inventario y Catálogo (`inventory-service` - Puerto `8001`):**
-   * **Formulario de carga/reabastecimiento:** Campos para `sku`, `name`, `warehouse_id`, `available_stock` y `unit_price` (`POST /products`).
-   * **Grilla/Tabla de stock:** Visualización de stock disponible vs. stock reservado (`GET /products`) con barra de progreso celeste indicando disponibilidad.
+   * **4 KPIs:** Ventas Totales (`fact_orders` vía `GET /analytics/summary`), Órdenes Completadas, Productos en Catálogo y Facturas Emitidas.
+   * **Monitor del Data Lake Medallion:** flujo `Kafka -> Bronze -> Silver -> Gold` con métricas por capa y botón `Ejecutar pipeline` (`POST /etl/run`).
+   * **Productos más vendidos:** lista con medidores de ingresos.
+2. **Órdenes (`order-service` - Puerto `8002`):**
+   * Tabla con filtros por estado y *polling* cada 3 segundos (`GET /orders`).
+   * Drawer "Nueva orden de compra" con múltiples productos, validación contra stock disponible y total estimado (`POST /orders`).
+3. **Inventario (`inventory-service` - Puerto `8001`):**
+   * Tabla de stock disponible vs. reservado con medidor de disponibilidad (`GET /products`).
+   * Drawer "Registrar producto" y acción por fila "Reabastecer" (SKU precargado) (`POST /products`).
 4. **Facturación (`billing-service` - Puerto `8003`):**
-   * Tabla limpia de comprobantes emitidos (`GET /invoices`) vinculados a cada `order_id`, mostrando monto total y estado de pago.
+   * KPIs de facturación y tabla de comprobantes con filtro Pagadas / Rechazadas (`GET /invoices`).
 
 ---
 
 ### 5. Stack Técnico Recomendado para el Contenedor Frontend
 * **Framework:** React 18 + TypeScript + Vite.
-* **Estilos e Iconos:** Tailwind CSS (configurado con los tokens de color HEX definidos arriba) + `lucide-react` (iconos de trazo fino `1.75px`).
+* **Estilos e Iconos:** Tailwind CSS (tokens de la sección 2 en `tailwind.config.js`) + `lucide-react` (iconos de trazo `1.75px`).
 * **Consumo de APIs:** `axios` o `fetch` nativo apuntando a `http://localhost:8001`, `8002`, `8003` y `8004` (requiere habilitar `CORSMiddleware` en FastAPI).
 * **Despliegue:** Contenedor `erp-frontend` en `docker-compose.yml` expuesto en el puerto `3000:80` (Nginx) o `5173:5173` (modo desarrollo).

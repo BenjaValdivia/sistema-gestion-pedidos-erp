@@ -25,21 +25,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col items-end gap-2 sm:inset-x-auto sm:right-6" aria-live="polite">
+      <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-2xl bg-surface px-4 py-3 shadow-[0_4px_16px_rgba(11,87,208,0.14)] animate-[toast-in_180ms_ease-out]"
+            className="pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-3 shadow-[0_4px_12px_rgba(15,23,42,0.08)] animate-[toast-in_150ms_ease-out]"
           >
             {t.kind === 'success'
-              ? <CheckCircle2 size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-ok-fg" />
-              : <XCircle size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-bad-fg" />}
+              ? <CheckCircle2 size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-ok-fg" />
+              : <XCircle size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-bad-fg" />}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-ink">{t.title}</p>
-              {t.message && <p className="mt-0.5 break-words text-sm text-muted">{t.message}</p>}
+              <p className="text-[13px] font-semibold text-ink">{t.title}</p>
+              {t.message && <p className="mt-0.5 break-words text-[13px] text-muted">{t.message}</p>}
             </div>
-            <button onClick={() => dismiss(t.id)} className="rounded-full p-1 text-muted transition hover:bg-ice" aria-label="Cerrar">
-              <X size={16} strokeWidth={1.75} />
+            <button onClick={() => dismiss(t.id)} className="rounded p-0.5 text-muted transition-colors hover:bg-subtle" aria-label="Cerrar">
+              <X size={14} strokeWidth={1.75} />
             </button>
           </div>
         ))}

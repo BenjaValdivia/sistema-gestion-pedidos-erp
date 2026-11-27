@@ -1,34 +1,33 @@
-/** Tokens de la paleta blanco/celeste (inspiración Gemini Light). @type {import('tailwindcss').Config} */
+/** Tokens ERP corporativo: blanco, celeste corporativo y pizarra. @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        cloud: '#F8FAFD',     // Fondo principal
-        surface: '#FFFFFF',   // Superficie elevada
-        ice: '#F0F4F9',       // Superficie secundaria (sidebar, headers de tabla)
-        sapphire: '#0B57D0',  // Acento primario
-        celeste: '#D3E3FD',   // Acento secundario / hover / activo
-        skyglow: '#7CACF8',   // Acento luminoso (inputs activos, progreso)
-        ink: '#1F1F1F',       // Texto principal
-        muted: '#444746',     // Texto secundario
-        hairline: '#E1E3E1',  // Bordes sutiles
-        ok: { bg: '#E6F4EA', fg: '#137333' },
-        info: { bg: '#E8F0FE', fg: '#1967D2' },
-        bad: { bg: '#FCE8E6', fg: '#C5221F' },
+        canvas: '#F8FAFC',   // Fondo principal / sidebar
+        surface: '#FFFFFF',  // Cards, tablas, drawers
+        line: '#E2E8F0',     // Bordes de superficies
+        subtle: '#F1F5F9',   // Encabezados de tabla, superficies secundarias
+        field: '#CBD5E1',    // Borde de inputs
+        accent: {
+          DEFAULT: '#0369A1',
+          hover: '#075985',
+          soft: '#E0F2FE',
+        },
+        ink: '#0F172A',      // Texto principal
+        muted: '#475569',    // Texto secundario
+        // Estados (solo para badges e indicadores)
+        ok: { bg: '#DCFCE7', fg: '#166534' },
+        info: { bg: '#E0F2FE', fg: '#0369A1' },
+        neutral: { bg: '#F1F5F9', fg: '#475569' },
+        bad: { bg: '#FEE2E2', fg: '#B91C1C' },
       },
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['Inter', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
-      boxShadow: {
-        card: '0 1px 3px rgba(11, 87, 208, 0.06)',
-      },
-      backgroundImage: {
-        gemini: 'linear-gradient(135deg, #0B57D0 0%, #38BDF8 100%)',
-      },
       transitionDuration: {
-        DEFAULT: '180ms',
+        DEFAULT: '150ms',
       },
     },
   },
