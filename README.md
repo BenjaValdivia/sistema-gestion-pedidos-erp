@@ -106,14 +106,16 @@ sistema-gestion-pedidos-erp/
 │           ├── etl_gold.py                 # Silver -> Gold (star schema)
 │           ├── etl.py                      # orquestador + metadata de corrida
 │           └── main.py
-└── frontend/                               # [PENDIENTE - Fase 4] Interfaz Web React + Vite + Tailwind (Puerto 3000)
-    ├── Dockerfile
+└── frontend/                               # [COMPLETADO] React 18 + Vite + Tailwind (Puerto 3000)
+    ├── Dockerfile                          # build Node 20 -> Nginx (SPA fallback en nginx.conf)
+    ├── nginx.conf
     ├── package.json
     ├── tailwind.config.js                  # Tokens de paleta blanco y celeste (estilo Gemini Light)
     ├── vite.config.ts
     └── src/
-        ├── api/                            # Clientes HTTP hacia puertos 8001, 8002, 8003 y 8004
-        ├── components/                     # Sidebar, Topbar, StatusBadges, KpiCards
+        ├── api/                            # client.ts (puertos 8001-8004) + types.ts
+        ├── components/                     # Sidebar, Topbar (health), StatusBadge, KpiCard, Meter, Toast, ui
+        ├── lib/                            # usePolling, formato CLP/fechas
         ├── pages/                          # Dashboard, Orders, Inventory, Billing
         ├── App.tsx
         └── main.tsx
@@ -122,11 +124,6 @@ sistema-gestion-pedidos-erp/
 ---
 
 ## 4. Configuración de Infraestructura y Credenciales Locales
-
- **Implementar `frontend/` (Puerto `3000`):**
-   * Habilitar `CORSMiddleware` en todos los microservicios FastAPI (`inventory-service`, `order-service`, `billing-service`, `datalake-sink`) permitiendo orígenes desde `http://localhost:3000` y `http://localhost:5173`.
-   * Construir la SPA en React 18 + TypeScript + Vite + Tailwind CSS siguiendo la paleta blanco/celeste especificada.
-   * Registrar el contenedor `erp-frontend` en `docker-compose.yml` mapeando el puerto `3000:80` (servido con Nginx) o `3000:5173`.
 
 ### Red y Contenedores (`docker-compose.yml`)
 Todos los contenedores operan en la red bridge `erp-net`:
@@ -149,6 +146,8 @@ Todos los contenedores operan en la red bridge `erp-net`:
   * Puerto: `8003:8003` (`http://localhost:8003/docs`) | `PAYMENT_LIMIT=5000000`
 * **`erp-datalake-sink`:**
   * Puerto: `8004:8004` (`http://localhost:8004/docs`) | `ETL_INTERVAL_SECONDS=0` (solo manual)
+* **`erp-frontend`:**
+  * Puerto: `3000:80` (`http://localhost:3000`). Las URLs de las APIs se inyectan en build (`VITE_*_URL`, por defecto `http://localhost:800X`) porque las consume el navegador. CORS habilitado en los 4 servicios para `http://localhost:3000` y `http://localhost:5173` (dev con `npm run dev`).
 
 ### Recursos Aprovisionados por Terraform
 * Buckets S3 existentes en Moto:
@@ -255,7 +254,9 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
 1. ~~**Completar `services/order-service`**~~ ✅ Implementado y verificado end-to-end (camino feliz, rechazos, concurrencia, outbox, idempotencia y mensajes malformados).
 2. ~~**Implementar `services/billing-service` + compensación en inventory**~~ ✅ Implementado y verificado end-to-end (pago OK -> `CONFIRMED` con stock consumado; pago rechazado -> `CANCELLED` con stock liberado; concurrencia; idempotencia tras reinicio).
 3. ~~**Implementar `services/datalake-sink` + Pipeline ETL Medallion**~~ ✅ Implementado y verificado (Gold conciliado 1:1 con `orders_db`: mismas órdenes, estados y montos; integridad referencial del esquema estrella; deduplicación; eventos malformados descartados en Silver).
-4. **Implementar `frontend/`** (ver sección siguiente).
+4. ~~**Implementar `frontend/`**~~ ✅ Implementado según la especificación siguiente. Para alimentar los KPIs de ventas se agregó `GET /analytics/summary` en `datalake-sink` (calculado desde Gold, refleja la última corrida del ETL).
+
+**Mejoras futuras sugeridas:** migrar `inventory-service` a Transactional Outbox (hoy publica con dual-write), ETL incremental en lugar de *full refresh*, tests automatizados (pytest + Vitest) y CI.
 
 ----------------------------------------------------------------------------------------------------------
 

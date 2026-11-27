@@ -43,7 +43,8 @@ async def process_inventory_event(event: dict, session_factory):
             limit = Decimal(str(settings.PAYMENT_LIMIT))
             if total > limit:
                 status = FAILED
-                reason = f"Pago rechazado: monto {total} supera el límite permitido {limit}"
+                fmt = lambda v: f"${v:,.0f}".replace(",", ".")
+                reason = f"Pago rechazado: monto {fmt(total)} supera el límite permitido {fmt(limit)}"
                 event_type = "PAYMENT_FAILED"
             else:
                 status = PAID

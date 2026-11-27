@@ -138,6 +138,26 @@ services:
     networks:
       - erp-net
 
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # URLs que usa el navegador (no la red Docker)
+        VITE_INVENTORY_URL: http://localhost:8001
+        VITE_ORDERS_URL: http://localhost:8002
+        VITE_BILLING_URL: http://localhost:8003
+        VITE_DATALAKE_URL: http://localhost:8004
+    container_name: erp-frontend
+    depends_on:
+      - inventory-service
+      - order-service
+      - billing-service
+      - datalake-sink
+    ports:
+      - "3000:80"
+    networks:
+      - erp-net
+
 volumes:
   postgres_data:
 

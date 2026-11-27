@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from .analytics import build_summary
 from .bronze_sink import consume_to_bronze, stats as sink_stats
 from .config import settings
 from .etl import read_last_run, run_etl
@@ -100,6 +101,12 @@ def _layer_stats(bucket: str) -> dict:
         "bytes": sum(o["Size"] for o in objs),
         "groups": groups,
     }
+
+
+@app.get("/analytics/summary")
+async def analytics_summary():
+    """KPIs de ventas calculados desde Gold (refleja la última corrida del ETL)."""
+    return await asyncio.to_thread(build_summary)
 
 
 @app.get("/lake/stats")
