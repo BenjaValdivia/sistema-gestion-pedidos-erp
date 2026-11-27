@@ -117,6 +117,27 @@ services:
     networks:
       - erp-net
 
+  datalake-sink:
+    build: ./services/datalake-sink
+    container_name: erp-datalake-sink
+    depends_on:
+      kafka:
+        condition: service_healthy
+      aws-emulator:
+        condition: service_started
+    ports:
+      - "8004:8004"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      S3_ENDPOINT_URL: http://aws-emulator:5000
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+      INVENTORY_URL: http://inventory-service:8001
+      ETL_INTERVAL_SECONDS: "0"   # >0 para ejecutar el ETL periódicamente
+    networks:
+      - erp-net
+
 volumes:
   postgres_data:
 

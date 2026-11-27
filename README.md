@@ -42,15 +42,19 @@ Cada microservicio es dueño exclusivo de su base de datos en la instancia de Po
    * Publica en `billing.events` mediante **Transactional Outbox** (mismo relay que `order-service`).
    * API: `GET /invoices`, `GET /invoices/{order_id}`, `GET /health`.
 
-### B. Data Lakehouse Medallion en S3 sin Databricks (OLAP)
-En lugar de utilizar Databricks, todo el pipeline de ingesta y transformación Medallion se ejecuta mediante servicios/workers en **Python (`boto3` + `pyarrow`/`pandas`)** contra los buckets S3 aprovisionados en Moto (`http://aws-emulator:5000` interno / `http://localhost:4566` externo):
-* **Capa Bronze (`s3://erp-datalake-bronze-local`):** `datalake-sink` consume todos los tópicos de Kafka (`orders.events`, `inventory.events`, `billing.events`) y almacena los eventos crudos en JSON particionados por tópico y fecha (`topic=<nombre>/year=YYYY/month=MM/day=DD/<event_id>.json`).
-* **Capa Silver (`s3://erp-datalake-silver-local`):** Worker ETL en Python que lee los JSON de Bronze, valida esquemas, elimina duplicados por `event_id`, normaliza tipos de datos y escribe tablas limpias en formato **Parquet**.
-* **Capa Gold (`s3://erp-datalake-gold-local`):** Worker ETL en Python que construye un **Esquema Estrella (Star Schema)** en formato **Parquet** listo para consumo en herramientas BI (Power BI) o motores SQL (DuckDB/Athena):
-  * `dim_products` (SKU, nombre, bodega, precio unitario vigente).
-  * `dim_customers` (ID cliente, métricas agregadas).
-  * `dim_time` (fecha, año, mes, día, trimestre).
-  * `fact_orders` (order_id, customer_id, sku, cantidad, monto_total, estado_final, timestamps de ciclo de vida).
+### B. Data Lakehouse Medallion en S3 sin Databricks (OLAP) [IMPLEMENTADO]
+En lugar de utilizar Databricks, todo el pipeline de ingesta y transformación Medallion se ejecuta en el servicio **`datalake-sink` (Puerto `8004`)** con **Python (`boto3` + `pyarrow`/`pandas`)** contra los buckets S3 aprovisionados en Moto (`http://aws-emulator:5000` interno / `http://localhost:4566` externo):
+* **Capa Bronze (`s3://erp-datalake-bronze-local`):** `bronze_sink.py` consume todos los tópicos de Kafka (`orders.events`, `inventory.events`, `billing.events`) y almacena los eventos crudos en JSON particionados por tópico y fecha del mensaje Kafka (`topic=<nombre>/year=YYYY/month=MM/day=DD/<event_id>.json`).
+  * Cada objeto envuelve el evento original intacto (`payload`) junto con metadatos de ingesta (`topic`, `partition`, `offset`, `kafka_timestamp`, `ingested_at`). Los mensajes no parseables se guardan igualmente (`raw`, archivo `invalid-p<partición>-o<offset>.json`) para auditoría.
+  * Commit manual del offset **después** de escribir en S3 (at-least-once). Como la key es el `event_id`, un reintento sobrescribe el mismo objeto. Si S3 no está disponible, reintenta sin avanzar el offset.
+* **Capa Silver (`s3://erp-datalake-silver-local`):** `etl_silver.py` lee los JSON de Bronze, valida el esquema según el `event_type` (contratos de la sección 5), elimina duplicados por `event_id`, normaliza tipos (timestamps UTC, enteros, montos) y escribe en Parquet las tablas `orders`, `order_items`, `stock_reservations`, `stock_rejections` y `billing` (`<tabla>/data.parquet`).
+* **Capa Gold (`s3://erp-datalake-gold-local`):** `etl_gold.py` lee **desde Silver** y construye un **Esquema Estrella (Star Schema)** en formato **Parquet** listo para consumo en herramientas BI (Power BI) o motores SQL (DuckDB/Athena):
+  * `fact_orders` (grano: línea de orden `order_id + sku`): customer_id, date_key, quantity, unit_price, line_amount, order_total_amount, final_status, cancellation_reason, invoice_id, timestamps del ciclo de vida (`created_at`, `stock_reserved_at`, `stock_rejected_at`, `billed_at`).
+  * `dim_products` (SKU, nombre, bodega, precio unitario vigente, último precio reservado, `in_catalog`). Nombre y bodega se enriquecen desde `GET inventory-service/products`, ya que los eventos no los incluyen.
+  * `dim_customers` (total de órdenes, confirmadas, canceladas, gasto total, ticket promedio, primera/última orden).
+  * `dim_time` (date_key `YYYYMMDD`, fecha, año, trimestre, mes, día, día de la semana, fin de semana).
+* **Estrategia:** *full refresh* — cada corrida recalcula Silver y Gold desde todo Bronze y sobrescribe los Parquet (simple y consistente para el volumen local). El resumen de la última corrida queda en `s3://erp-datalake-gold-local/_metadata/last_run.json`.
+* **API:** `POST /etl/run` (ejecuta Bronze -> Silver -> Gold; `409` si ya hay una corrida en curso), `GET /etl/status`, `GET /lake/stats` (objetos/bytes por capa y partición) y `GET /health` (contadores de ingesta). Con `ETL_INTERVAL_SECONDS > 0` el ETL también se ejecuta periódicamente.
 
 ---
 
@@ -91,7 +95,17 @@ sistema-gestion-pedidos-erp/
 │   │   ├── Dockerfile
 │   │   ├── requirements.txt
 │   │   └── app/                            # config, models (invoices, outbox_events), outbox_relay, kafka_worker, main
-│   └── datalake-sink/                      # [PENDIENTE - Fase 3] Puerto 8004
+│   └── datalake-sink/                      # [COMPLETADO Y PROBADO] Puerto 8004
+│       ├── Dockerfile
+│       ├── requirements.txt
+│       └── app/
+│           ├── config.py
+│           ├── s3.py                       # helpers boto3 (JSON / Parquet)
+│           ├── bronze_sink.py              # Kafka -> Bronze
+│           ├── etl_silver.py               # Bronze -> Silver
+│           ├── etl_gold.py                 # Silver -> Gold (star schema)
+│           ├── etl.py                      # orquestador + metadata de corrida
+│           └── main.py
 └── frontend/                               # [PENDIENTE - Fase 4] Interfaz Web React + Vite + Tailwind (Puerto 3000)
     ├── Dockerfile
     ├── package.json
@@ -133,6 +147,8 @@ Todos los contenedores operan en la red bridge `erp-net`:
   * Puerto: `8002:8002` (`http://localhost:8002/docs`)
 * **`erp-billing-service`:**
   * Puerto: `8003:8003` (`http://localhost:8003/docs`) | `PAYMENT_LIMIT=5000000`
+* **`erp-datalake-sink`:**
+  * Puerto: `8004:8004` (`http://localhost:8004/docs`) | `ETL_INTERVAL_SECONDS=0` (solo manual)
 
 ### Recursos Aprovisionados por Terraform
 * Buckets S3 existentes en Moto:
@@ -225,6 +241,12 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
    ```powershell
    aws --profile local-emulator --endpoint-url=http://localhost:4566 s3 ls
    ```
+4. **Ejecutar el pipeline Medallion y revisar el lago:**
+   ```powershell
+   curl -X POST http://localhost:8004/etl/run
+   curl http://localhost:8004/lake/stats
+   ```
+   > Si Moto se reinició, Bronze queda vacío aunque Kafka conserve los eventos. Tras el `terraform apply`, el sink no re-lee el historial (sus offsets ya están confirmados); para reconstruir Bronze desde cero: `docker exec erp-kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group datalake-sink-group --reset-offsets --to-earliest --all-topics --execute` con el contenedor `erp-datalake-sink` detenido.
 
 ---
 
@@ -232,11 +254,8 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
 
 1. ~~**Completar `services/order-service`**~~ ✅ Implementado y verificado end-to-end (camino feliz, rechazos, concurrencia, outbox, idempotencia y mensajes malformados).
 2. ~~**Implementar `services/billing-service` + compensación en inventory**~~ ✅ Implementado y verificado end-to-end (pago OK -> `CONFIRMED` con stock consumado; pago rechazado -> `CANCELLED` con stock liberado; concurrencia; idempotencia tras reinicio).
-3. **Implementar `services/datalake-sink` + Pipeline ETL Medallion en Python (Sin Databricks):**
-   * Crear `Dockerfile`, `requirements.txt` (`aiokafka`, `boto3`, `pandas`, `pyarrow`, `fastapi`, `uvicorn`) y módulos en `app/`.
-   * **Ingesta Bronze:** Consumir `orders.events`, `inventory.events` y `billing.events` y subir los eventos raw a `s3://erp-datalake-bronze-local` usando `boto3` con `endpoint_url="http://aws-emulator:5000"`.
-   * **Transformación Silver y Gold:** Exponer un endpoint (`POST /etl/run`) y/o tarea programada en Python que lea los objetos de Bronze, limpie y escriba Parquet en `s3://erp-datalake-silver-local`, y genere las tablas dimensionales y de hechos (`dim_products`, `dim_customers`, `dim_time`, `fact_orders`) en Parquet dentro de `s3://erp-datalake-gold-local`.
-   * Registrar `datalake-sink` (puerto `8004`) en `docker-compose.yml`.
+3. ~~**Implementar `services/datalake-sink` + Pipeline ETL Medallion**~~ ✅ Implementado y verificado (Gold conciliado 1:1 con `orders_db`: mismas órdenes, estados y montos; integridad referencial del esquema estrella; deduplicación; eventos malformados descartados en Silver).
+4. **Implementar `frontend/`** (ver sección siguiente).
 
 ----------------------------------------------------------------------------------------------------------
 
