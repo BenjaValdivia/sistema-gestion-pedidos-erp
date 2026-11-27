@@ -100,6 +100,23 @@ services:
     networks:
       - erp-net
 
+  billing-service:
+    build: ./services/billing-service
+    container_name: erp-billing-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8003:8003"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://erp_admin:erp_secret_password@postgres:5432/billing_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      PAYMENT_LIMIT: "5000000"
+    networks:
+      - erp-net
+
 volumes:
   postgres_data:
 

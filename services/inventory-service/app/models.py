@@ -17,6 +17,19 @@ class Product(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class Reservation(Base):
+    """Stock reservado por orden. Permite consumar (COMMITTED) o liberar (RELEASED) según billing."""
+
+    __tablename__ = "reservations"
+
+    order_id = Column(String(100), primary_key=True)
+    sku = Column(String(50), primary_key=True)
+    quantity = Column(Integer, nullable=False)
+    status = Column(String(20), nullable=False, default="RESERVED")  # RESERVED | COMMITTED | RELEASED
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class ProcessedEvent(Base):
     __tablename__ = "processed_events"
 

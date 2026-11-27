@@ -35,8 +35,12 @@ Cada microservicio es dueño exclusivo de su base de datos en la instancia de Po
    * Expone API REST: `POST /orders`, `GET /orders`, `GET /orders/{order_id}`, `GET /health`.
    * Implementa **Transactional Outbox Pattern**: la orden (`orders`, `order_items`) y el evento (`outbox_events`) se persisten en la misma transacción; `outbox_relay.py` publica los pendientes en `orders.events` (`FOR UPDATE SKIP LOCKED`, at-least-once) y marca `published_at`.
    * Participa en la **Saga coreografiada**: escucha `inventory.events` y `billing.events` de forma idempotente (`processed_events`) y aplica transiciones solo hacia adelante: `PENDING` -> `STOCK_RESERVED` -> `CONFIRMED`, o `CANCELLED` (con `failure_reason`). Con `STOCK_RESERVED` completa `unit_price` y `total_amount`.
-3. **`billing-service` (Puerto `8003` - DB: `billing_db`) [PENDIENTE]:**
-   * Consume eventos de reserva/confirmación (`STOCK_RESERVED`), genera el registro de factura/cobro de forma idempotente en `billing_db` y emite `INVOICE_GENERATED` o `PAYMENT_FAILED` en `billing.events`.
+   * **Compensación de la Saga:** guarda cada reserva por orden en `reservations` y consume `billing.events`: con `INVOICE_GENERATED` consuma la venta (`reserved_stock -= qty`, estado `COMMITTED`) y con `PAYMENT_FAILED` libera el stock (`reserved -> available`, estado `RELEASED`).
+3. **`billing-service` (Puerto `8003` - DB: `billing_db`) [IMPLEMENTADO]:**
+   * Consume `STOCK_RESERVED` de forma idempotente (`processed_events` + una factura por `order_id`), calcula `quantity * unit_price` y persiste la factura en `invoices`.
+   * **Regla de pago simulada:** si `total_amount > PAYMENT_LIMIT` (variable de entorno, por defecto `5000000`) la factura queda `FAILED` y se emite `PAYMENT_FAILED`; si no, `PAID` e `INVOICE_GENERATED`.
+   * Publica en `billing.events` mediante **Transactional Outbox** (mismo relay que `order-service`).
+   * API: `GET /invoices`, `GET /invoices/{order_id}`, `GET /health`.
 
 ### B. Data Lakehouse Medallion en S3 sin Databricks (OLAP)
 En lugar de utilizar Databricks, todo el pipeline de ingesta y transformación Medallion se ejecuta mediante servicios/workers en **Python (`boto3` + `pyarrow`/`pandas`)** contra los buckets S3 aprovisionados en Moto (`http://aws-emulator:5000` interno / `http://localhost:4566` externo):
@@ -83,7 +87,10 @@ sistema-gestion-pedidos-erp/
 │   │       ├── outbox_relay.py
 │   │       ├── kafka_worker.py
 │   │       └── main.py
-│   ├── billing-service/                    # [PENDIENTE - Fase 2] Puerto 8003
+│   ├── billing-service/                    # [COMPLETADO Y PROBADO] Puerto 8003
+│   │   ├── Dockerfile
+│   │   ├── requirements.txt
+│   │   └── app/                            # config, models (invoices, outbox_events), outbox_relay, kafka_worker, main
 │   └── datalake-sink/                      # [PENDIENTE - Fase 3] Puerto 8004
 └── frontend/                               # [PENDIENTE - Fase 4] Interfaz Web React + Vite + Tailwind (Puerto 3000)
     ├── Dockerfile
@@ -124,6 +131,8 @@ Todos los contenedores operan en la red bridge `erp-net`:
   * Puerto: `8001:8001` (`http://localhost:8001/docs`)
 * **`erp-order-service`:**
   * Puerto: `8002:8002` (`http://localhost:8002/docs`)
+* **`erp-billing-service`:**
+  * Puerto: `8003:8003` (`http://localhost:8003/docs`) | `PAYMENT_LIMIT=5000000`
 
 ### Recursos Aprovisionados por Terraform
 * Buckets S3 existentes en Moto:
@@ -195,6 +204,7 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
   "status": "PAID"
 }
 ```
+  En `PAYMENT_FAILED`, `status` es `"FAILED"` y se agrega `"reason"` con el motivo del rechazo.
 
 ---
 
@@ -221,12 +231,7 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
 ## 7. Hoja de Ruta Pendiente (Especificación para Continuar el Desarrollo)
 
 1. ~~**Completar `services/order-service`**~~ ✅ Implementado y verificado end-to-end (camino feliz, rechazos, concurrencia, outbox, idempotencia y mensajes malformados).
-2. **Implementar `services/billing-service` (Puerto `8003`):**
-   * Crear `Dockerfile`, `requirements.txt` y módulos en `app/` conectados a `billing_db`.
-   * Consumir `STOCK_RESERVED` desde `inventory.events` de forma idempotente, calcular el monto total (`quantity * unit_price`) y emitir la factura.
-   * **Regla de pago:** si `total_amount > PAYMENT_LIMIT` (configurable) publicar `PAYMENT_FAILED`; si no, `INVOICE_GENERATED` con `status: "PAID"`.
-   * **Compensación en `inventory-service`:** consumir `billing.events`; en `INVOICE_GENERATED` descontar `reserved_stock` (venta consumada) y en `PAYMENT_FAILED` devolver `reserved` -> `available`. Requiere guardar la reserva por orden (tabla `reservations`).
-   * Exponer `GET /invoices` y `GET /health` en FastAPI y registrar en `docker-compose.yml`.
+2. ~~**Implementar `services/billing-service` + compensación en inventory**~~ ✅ Implementado y verificado end-to-end (pago OK -> `CONFIRMED` con stock consumado; pago rechazado -> `CANCELLED` con stock liberado; concurrencia; idempotencia tras reinicio).
 3. **Implementar `services/datalake-sink` + Pipeline ETL Medallion en Python (Sin Databricks):**
    * Crear `Dockerfile`, `requirements.txt` (`aiokafka`, `boto3`, `pandas`, `pyarrow`, `fastapi`, `uvicorn`) y módulos en `app/`.
    * **Ingesta Bronze:** Consumir `orders.events`, `inventory.events` y `billing.events` y subir los eventos raw a `s3://erp-datalake-bronze-local` usando `boto3` con `endpoint_url="http://aws-emulator:5000"`.
