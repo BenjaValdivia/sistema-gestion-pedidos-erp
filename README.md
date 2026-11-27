@@ -13,10 +13,10 @@ Sistema ERP distribuido basado en microservicios asíncronos, diseñado para ges
 * **Contenedores:** Docker y Docker Compose (red interna `erp-net`).
 
 ### Prerrequisitos del Entorno Local
-1. **Docker Desktop** con soporte para Docker Compose v2.
-2. **Terraform CLI** (`>= 1.5.0`).
-3. **AWS CLI** configurado con perfil local (`local-emulator`).
-4. **Python 3.12+** con entorno virtual `.venv` en la raíz del repositorio.
+1. **Docker Desktop** con soporte para Docker Compose v2 (único requisito para ejecutar el sistema).
+2. *(Opcional)* **Terraform CLI** (`>= 1.5.0`): los buckets ya los crea el servicio `init-s3`; Terraform solo aporta el rol IAM.
+3. *(Opcional)* **AWS CLI** con perfil local (`local-emulator`) para inspeccionar los buckets.
+4. *(Opcional)* **Python 3.12+** con `.venv` en la raíz, para compilar o ejecutar el lanzador de escritorio (sección 6.1).
 
 ---
 
@@ -225,11 +225,12 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
 
 ## 6. Despliegue y Verificación Rápida
 
-1. **Levantar infraestructura y servicios:**
+1. **Levantar infraestructura y servicios** (o usar la aplicación de escritorio, sección 6.1):
    ```powershell
    docker compose up -d --build
    ```
-2. **Aprovisionar S3 e IAM (si se reinicia el contenedor de Moto, ya que su estado es en memoria):**
+   El servicio de un solo uso `init-s3` (`amazon/aws-cli`) crea de forma idempotente los tres buckets del Data Lake en Moto en cada `up`, por lo que **ya no es necesario `terraform apply`** tras reiniciar Docker.
+2. *(Opcional)* **Aprovisionar también el rol IAM con Terraform:**
    ```powershell
    cd infra/terraform/environments/local
    terraform init
@@ -245,7 +246,31 @@ Para mantener compatibilidad estricta con el código ya implementado en `invento
    curl -X POST http://localhost:8004/etl/run
    curl http://localhost:8004/lake/stats
    ```
-   > Si Moto se reinició, Bronze queda vacío aunque Kafka conserve los eventos. Tras el `terraform apply`, el sink no re-lee el historial (sus offsets ya están confirmados); para reconstruir Bronze desde cero: `docker exec erp-kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group datalake-sink-group --reset-offsets --to-earliest --all-topics --execute` con el contenedor `erp-datalake-sink` detenido.
+
+> **Persistencia tras reinicios.** Moto guarda S3 **en memoria**: cualquier parada de su contenedor (`stop` o `down`) vacía los buckets. Postgres conserva sus datos en el volumen `postgres_data` y Kafka dentro de su contenedor (se conserva con `stop`, se pierde con `down`). Para que el Data Lake se recupere solo, `init-s3` recrea los buckets y `datalake-sink`, si encuentra Bronze vacío al arrancar, **re-ingiere automáticamente el historial completo desde Kafka**; luego basta ejecutar el pipeline (la aplicación de escritorio lo hace por ti si Gold está vacío).
+
+### 6.1 Aplicación de escritorio (`ERP-Pedidos.exe`)
+
+Lanzador nativo (`desktop_launcher.py`, `pywebview` + Edge WebView2) que orquesta Docker y abre el ERP en una ventana propia, sin navegador:
+
+1. Localiza la carpeta del proyecto (funciona desde `.venv`, desde `dist/`, con el `.exe` en la raíz o mediante acceso directo; recuerda la última ruta válida y acepta la variable `ERP_PEDIDOS_HOME`).
+2. Verifica Docker Desktop. Si no está iniciado, lo indica y ofrece **Iniciar Docker Desktop** y **Reintentar**.
+3. Ejecuta `docker compose up -d` en segundo plano (sin ventanas de consola) y muestra el progreso de `PostgreSQL / Kafka / S3`, `Inventory :8001`, `Order :8002`, `Billing :8003`, `DataLake :8004` y `Frontend :3000`.
+4. Cuando todos los `/health` y el frontend responden `200` (y `up` terminó), carga `http://localhost:3000` en la ventana (`1360x860`, mínimo `1024x700`). Si Gold está vacío, ejecuta una vez el pipeline ETL.
+5. Al cerrar la ventana ejecuta `docker compose stop` (no `down`): conserva contenedores, volúmenes y el historial de Kafka, y libera la RAM.
+
+**Compilar** (PowerShell, en la raíz del repositorio):
+```powershell
+.\build_exe.ps1             # genera .\ERP-Pedidos.exe junto a docker-compose.yml
+.\build_exe.ps1 -Shortcut   # además crea un acceso directo "ERP Pedidos" en el Escritorio
+```
+El script crea `.venv` si no existe, instala `desktop-requirements.txt` (`pywebview`, `pyinstaller`) y ejecuta `pyinstaller --onefile --windowed --name ERP-Pedidos desktop_launcher.py`. El ejecutable, `build/`, `dist/` y `*.spec` están en `.gitignore`.
+
+**Ejecutar:** doble clic en `ERP-Pedidos.exe` (o en el acceso directo). La primera ejecución compila las imágenes Docker y puede tardar varios minutos; las siguientes arrancan en segundos.
+
+> **Smart App Control / Control de aplicaciones de Windows.** Si está activado, Windows bloquea `ERP-Pedidos.exe` por no tener firma digital de confianza (mensaje *"An Application Control policy has blocked this file"*). Alternativas: (a) crear un acceso directo equivalente que usa el `pythonw.exe` firmado del `.venv` — `.\build_exe.ps1 -PythonShortcut` —, con la misma ventana nativa y sin consola; (b) firmar el `.exe` con un certificado de firma de código de confianza; o (c) desactivar Smart App Control en *Seguridad de Windows > Control de aplicaciones y navegador* (decisión de seguridad del usuario).
+
+**Diagnóstico:** el registro queda en `%LOCALAPPDATA%\ERP-Pedidos\launcher.log` (botón *Ver registro* en la pantalla de arranque) y la salida de `docker compose up` en `compose-up.log`. Para verificar el arranque sin interfaz: `.venv\Scripts\python.exe desktop_launcher.py --check` (código de salida 0 si todo respondió).
 
 ---
 

@@ -14,10 +14,10 @@ import logging
 import re
 from datetime import datetime, timezone
 
-from aiokafka import AIOKafkaConsumer
+from aiokafka import AIOKafkaConsumer, ConsumerRebalanceListener
 
 from .config import settings
-from .s3 import put_json
+from .s3 import get_client, put_json
 
 logger = logging.getLogger("bronze-sink")
 
@@ -53,14 +53,45 @@ def build_bronze_record(topic: str, partition: int, offset: int, timestamp_ms: i
     return key, record, valid
 
 
+def bronze_is_empty() -> bool:
+    """True si el bucket Bronze no tiene objetos (o no se puede verificar)."""
+    try:
+        resp = get_client().list_objects_v2(Bucket=settings.BRONZE_BUCKET, MaxKeys=1)
+        return resp.get("KeyCount", 0) == 0
+    except Exception:
+        # Bucket inexistente o S3 no disponible: re-ingerir es seguro (idempotente por event_id)
+        return True
+
+
+class RebuildBronzeIfEmpty(ConsumerRebalanceListener):
+    """Moto guarda S3 en memoria: si se reinició, Bronze queda vacío aunque los offsets
+    del grupo ya estén confirmados. En la primera asignación de particiones, si Bronze
+    está vacío se rebobina al inicio de cada tópico para reconstruirlo desde Kafka."""
+
+    def __init__(self, consumer: AIOKafkaConsumer):
+        self.consumer = consumer
+        self.checked = False
+
+    async def on_partitions_revoked(self, revoked):
+        pass
+
+    async def on_partitions_assigned(self, assigned):
+        if self.checked or not assigned:
+            return
+        self.checked = True
+        if await asyncio.to_thread(bronze_is_empty):
+            logger.warning("Bronze vacío: se re-ingiere el historial completo desde Kafka.")
+            await self.consumer.seek_to_beginning(*assigned)
+
+
 async def consume_to_bronze():
     consumer = AIOKafkaConsumer(
-        *settings.source_topics,
         bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
         group_id="datalake-sink-group",
         auto_offset_reset="earliest",
         enable_auto_commit=False,
     )
+    consumer.subscribe(topics=settings.source_topics, listener=RebuildBronzeIfEmpty(consumer))
 
     while True:
         try:

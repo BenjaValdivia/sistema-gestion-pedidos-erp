@@ -68,6 +68,38 @@ services:
     networks:
       - erp-net
 
+  # Contenedor de un solo uso: crea (idempotente) los buckets del Data Lake en Moto.
+  # Moto guarda su estado en memoria, así que se re-ejecuta en cada `docker compose up`.
+  init-s3:
+    image: amazon/aws-cli:latest
+    container_name: erp-init-s3
+    restart: "no"
+    depends_on:
+      aws-emulator:
+        condition: service_started
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        EP=http://aws-emulator:5000
+        for i in $$(seq 1 30); do
+          aws --endpoint-url "$$EP" s3api list-buckets >/dev/null 2>&1 && break
+          echo "Esperando a Moto ($$i/30)..."; sleep 1
+        done
+        for b in erp-datalake-bronze-local erp-datalake-silver-local erp-datalake-gold-local; do
+          if aws --endpoint-url "$$EP" s3api head-bucket --bucket "$$b" >/dev/null 2>&1; then
+            echo "Bucket $$b ya existe"
+          else
+            aws --endpoint-url "$$EP" s3api create-bucket --bucket "$$b" >/dev/null || exit 1
+            echo "Bucket $$b creado"
+          fi
+        done
+    networks:
+      - erp-net
+
   inventory-service:
     build: ./services/inventory-service
     container_name: erp-inventory-service
@@ -123,8 +155,8 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-      aws-emulator:
-        condition: service_started
+      init-s3:
+        condition: service_completed_successfully
     ports:
       - "8004:8004"
     environment:
