@@ -6,5 +6,6 @@ class Settings(BaseSettings):
     KAFKA_BOOTSTRAP_SERVERS: str = "kafka:29092"
     ORDERS_TOPIC: str = "orders.events"
     INVENTORY_TOPIC: str = "inventory.events"
+    BILLING_TOPIC: str = "billing.events"
 
 settings = Settings()

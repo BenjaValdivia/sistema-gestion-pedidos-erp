@@ -194,3 +194,8 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# Lanzador de escritorio (PyInstaller)
+build/
+dist/
+*.spec
+ERP-Pedidos.exe

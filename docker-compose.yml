@@ -68,6 +68,38 @@ services:
     networks:
       - erp-net
 
+  # Contenedor de un solo uso: crea (idempotente) los buckets del Data Lake en Moto.
+  # Moto guarda su estado en memoria, así que se re-ejecuta en cada `docker compose up`.
+  init-s3:
+    image: amazon/aws-cli:latest
+    container_name: erp-init-s3
+    restart: "no"
+    depends_on:
+      aws-emulator:
+        condition: service_started
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        EP=http://aws-emulator:5000
+        for i in $$(seq 1 30); do
+          aws --endpoint-url "$$EP" s3api list-buckets >/dev/null 2>&1 && break
+          echo "Esperando a Moto ($$i/30)..."; sleep 1
+        done
+        for b in erp-datalake-bronze-local erp-datalake-silver-local erp-datalake-gold-local; do
+          if aws --endpoint-url "$$EP" s3api head-bucket --bucket "$$b" >/dev/null 2>&1; then
+            echo "Bucket $$b ya existe"
+          else
+            aws --endpoint-url "$$EP" s3api create-bucket --bucket "$$b" >/dev/null || exit 1
+            echo "Bucket $$b creado"
+          fi
+        done
+    networks:
+      - erp-net
+
   inventory-service:
     build: ./services/inventory-service
     container_name: erp-inventory-service
@@ -81,6 +113,80 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://erp_admin:erp_secret_password@postgres:5432/inventory_db
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    networks:
+      - erp-net
+
+  order-service:
+    build: ./services/order-service
+    container_name: erp-order-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://erp_admin:erp_secret_password@postgres:5432/orders_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    networks:
+      - erp-net
+
+  billing-service:
+    build: ./services/billing-service
+    container_name: erp-billing-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8003:8003"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://erp_admin:erp_secret_password@postgres:5432/billing_db
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      PAYMENT_LIMIT: "5000000"
+    networks:
+      - erp-net
+
+  datalake-sink:
+    build: ./services/datalake-sink
+    container_name: erp-datalake-sink
+    depends_on:
+      kafka:
+        condition: service_healthy
+      init-s3:
+        condition: service_completed_successfully
+    ports:
+      - "8004:8004"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      S3_ENDPOINT_URL: http://aws-emulator:5000
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+      INVENTORY_URL: http://inventory-service:8001
+      ETL_INTERVAL_SECONDS: "0"   # >0 para ejecutar el ETL periódicamente
+    networks:
+      - erp-net
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # URLs que usa el navegador (no la red Docker)
+        VITE_INVENTORY_URL: http://localhost:8001
+        VITE_ORDERS_URL: http://localhost:8002
+        VITE_BILLING_URL: http://localhost:8003
+        VITE_DATALAKE_URL: http://localhost:8004
+    container_name: erp-frontend
+    depends_on:
+      - inventory-service
+      - order-service
+      - billing-service
+      - datalake-sink
+    ports:
+      - "3000:80"
     networks:
       - erp-net
 
